@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Factory</title>
+<link rel="stylesheet" href="/app.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<main class="wrap">
+  <h1 class="page-title" id="page-title">Factory</h1>
+  <p class="sum" id="summary" aria-live="polite">Loading...</p>
+  <p class="checked" id="checked" hidden></p>
+
+  <div class="notice" id="record-error" role="alert" hidden>
+    <h2 class="notice-title" id="record-error-text"></h2>
+  </div>
+
+  <div class="notice" id="offline" role="alert" hidden>
+    <h2 class="notice-title">The factory is not running</h2>
+    <p class="advice">Open it again from your apps menu</p>
+  </div>
+
+  <section class="section" aria-labelledby="idea-heading">
+    <h2 class="label" id="idea-heading">What is your idea?</h2>
+    <form class="form" id="idea-form" novalidate>
+      <label class="sr-only" for="idea">Your idea</label>
+      <textarea id="idea" name="idea" rows="3" maxlength="2000"></textarea>
+      <div class="form-row">
+        <label class="check" for="quick">
+          <input type="checkbox" id="quick" name="quick">
+          Quick experiment
+        </label>
+        <button class="btn primary" type="submit" id="start-btn">Start</button>
+      </div>
+      <p class="status" id="idea-status" role="status"></p>
+    </form>
+  </section>
+
+  <section class="section" aria-labelledby="needs-heading">
+    <h2 class="label" id="needs-heading">Needs you</h2>
+    <div id="needs-body"></div>
+    <p class="more" id="more" hidden></p>
+    <p class="status" id="decision-status" role="status"></p>
+  </section>
+
+  <section class="section" aria-labelledby="progress-heading">
+    <h2 class="label" id="progress-heading">In progress</h2>
+    <div class="rows" id="projects"></div>
+  </section>
+
+  <section class="section" aria-labelledby="self-heading">
+    <h2 class="label" id="self-heading">Looking after itself</h2>
+    <div class="rows" id="upkeep"></div>
+  </section>
+
+  <section class="section" aria-labelledby="ai-heading">
+    <h2 class="label" id="ai-heading">AI use</h2>
+    <div class="rows" id="usage"></div>
+  </section>
+
+  <section class="section" aria-labelledby="finished-heading">
+    <h2 class="label" id="finished-heading">Finished</h2>
+    <div class="rows" id="done"></div>
+  </section>
+
+  <section class="section" id="paused-section" aria-labelledby="paused-heading" hidden>
+    <h2 class="label" id="paused-heading">Paused earlier</h2>
+    <div class="rows" id="paused"></div>
+  </section>
+</main>
+</body>
+</html>
