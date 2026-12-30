@@ -54,5 +54,8 @@ Honest status: this is in active development. It has not yet been proven end to 
 - Expand the independent-check step with more automated tests
 - Keep refining the plain-English decision cards based on real use
 
+## See also
+This repository is a showcase: it describes the Software Factory and shows how it works, without including its source code.
+
 ## Licence
 All rights reserved. No licence is granted to copy, modify, or redistribute any part of this project.
