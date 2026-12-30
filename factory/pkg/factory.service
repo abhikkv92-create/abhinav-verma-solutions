@@ -1,0 +1,15 @@
+[Unit]
+Description=Software Factory
+After=default.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/factory serve
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=yes
+Environment="PATH=%h/.local/bin:%h/.hermes/bin:/snap/bin:/usr/local/bin:/usr/bin:/bin"
+
+[Install]
+WantedBy=default.target

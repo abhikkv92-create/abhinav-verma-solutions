@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Factory
+Comment=Software Factory control window
+Exec=/usr/bin/factory open
+Icon=factory
+Terminal=false
+Categories=Utility;Development;

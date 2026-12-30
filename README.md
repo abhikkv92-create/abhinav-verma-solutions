@@ -55,7 +55,7 @@ Honest status: this is in active development. It has not yet been proven end to 
 - Keep refining the plain-English decision cards based on real use
 
 ## See also
-This repository is a showcase: it describes the Software Factory and shows how it works, without including its source code.
+This repository describes the Software Factory and includes a cleaned copy of its source code in [`factory/`](factory/). Server addresses in the code are placeholders, so it will not run unchanged on another setup.
 
 ## Licence
 All rights reserved. No licence is granted to copy, modify, or redistribute any part of this project.
