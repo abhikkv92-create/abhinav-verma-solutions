@@ -25,6 +25,12 @@
   <section class="section" aria-labelledby="idea-heading">
     <h2 class="label" id="idea-heading">What is your idea?</h2>
     <form class="form" id="idea-form" novalidate>
+      <div class="form-row">
+        <label for="idea-app">For which app?</label>
+        <select id="idea-app" name="app">
+          <option value="">Something new</option>
+        </select>
+      </div>
       <label class="sr-only" for="idea">Your idea</label>
       <textarea id="idea" name="idea" rows="3" maxlength="2000"></textarea>
       <div class="form-row">
@@ -58,6 +64,11 @@
   <section class="section" aria-labelledby="ai-heading">
     <h2 class="label" id="ai-heading">AI use</h2>
     <div class="rows" id="usage"></div>
+  </section>
+
+  <section class="section" id="apps-section" aria-labelledby="apps-heading" hidden>
+    <h2 class="label" id="apps-heading">Your apps</h2>
+    <div class="rows" id="apps"></div>
   </section>
 
   <section class="section" aria-labelledby="finished-heading">

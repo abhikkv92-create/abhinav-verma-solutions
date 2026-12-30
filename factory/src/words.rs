@@ -343,6 +343,24 @@ fn build_brief(home: &Home, card: &CardId, step: &str, allowed: &[&str]) -> Resu
     if !notes.is_empty() {
         reeval_parts.push(wrap_data("Owner's notes:", &notes.join("\n")));
     }
+    if let Some(src_repo) = crate::connect::resolve_project_source(&world, &slug) {
+        reeval_parts.push(format!(
+            "{}\n{}\nFor this existing app, Factory's papers live under `.factory/` (`.factory/DESIGN.md`, `.factory/ACCEPT.md`, `.factory/page.html`) so they do not collide with the app's own `docs/`.",
+            crate::connect::EXISTING_APP_INSTRUCTION,
+            crate::connect::CHECK_OFFLINE_INSTRUCTION,
+        ));
+        let digest = fs::read_to_string(home.project_dir(&slug).join("DIGEST.md"))
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| {
+                crate::connect::git_head_sha(&src_repo)
+                    .ok()
+                    .and_then(|sha| crate::connect::build_app_digest(&src_repo, &sha).ok())
+            });
+        if let Some(d) = digest {
+            reeval_parts.push(wrap_data("Existing app digest:", &d));
+        }
+    }
     let reeval_block = reeval_parts.join("\n\n");
 
     Ok(template

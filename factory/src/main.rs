@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod brain;
+mod connect;
 mod engine;
 mod exec;
 mod inventory;
@@ -95,10 +96,29 @@ fn dispatch(home: &Home, args: &[String]) -> Result<i32, String> {
         "stop" => cmd_stop(home, &args[1..]),
         "help" | "--help" | "-h" => {
             println!(
-                "Commands: new, decide, state, show, brief, log, note, retry, pause, resume, stop, add, mirofish, live, fix, tool, sell, upkeep, restore, setup, serve, open, tick, help"
+                "Commands: new, decide, state, show, brief, log, note, retry, pause, resume, stop, add, mirofish, live, fix, tool, sell, upkeep, restore, apps, connect, disconnect, change, report, setup, serve, open, tick, help"
             );
             Ok(0)
         }
+        "apps" => {
+            print!("{}", engine::list_apps(home)?);
+            Ok(0)
+        }
+        "connect" => cmd_connect(home, &args[1..]),
+        "disconnect" => {
+            let name = Slug::parse(args.get(1).ok_or("usage: factory disconnect <name>")?)?;
+            engine::disconnect_app(home, &name, now())?;
+            Ok(0)
+        }
+        "change" => {
+            if args.len() < 3 {
+                return Err("usage: factory change <app> \"<want>\"".to_string());
+            }
+            let app = Slug::parse(&args[1])?;
+            println!("{}", engine::start_change(home, &app, &args[2], now())?);
+            Ok(0)
+        }
+        "report" => cmd_report(home, &args[1..]),
         "add" => cmd_add(home, &args[1..]),
         "mirofish" => {
             if args.len() < 3 {
@@ -186,6 +206,67 @@ fn install_hermes_skill() -> Result<(), String> {
         let _ = std::fs::rename(&target, bak);
     }
     std::fs::write(&target, HERMES_SKILL_MD).map_err(|e| e.to_string())
+}
+
+fn cmd_connect(home: &Home, args: &[String]) -> Result<i32, String> {
+    let folder = args
+        .first()
+        .ok_or("usage: factory connect <folder> [--name <name>] --chat \"<words>\"")?;
+    let mut name: Option<String> = None;
+    let mut chat: Option<String> = None;
+    let mut i = 1;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--name" => {
+                i += 1;
+                name = Some(args.get(i).ok_or("--name requires a value")?.clone());
+            }
+            "--chat" => {
+                i += 1;
+                chat = Some(args.get(i).ok_or("--chat requires a value")?.clone());
+            }
+            other => return Err(format!("unexpected flag: {other}")),
+        }
+        i += 1;
+    }
+    let (slug, submodules) = engine::connect_app(
+        home,
+        std::path::Path::new(folder),
+        name.as_deref(),
+        chat.as_deref(),
+        now(),
+    )?;
+    if !submodules.is_empty() {
+        eprintln!(
+            "Note: submodules left out of snapshot: {}",
+            submodules.join(", ")
+        );
+    }
+    println!("{slug}");
+    Ok(0)
+}
+
+fn cmd_report(home: &Home, args: &[String]) -> Result<i32, String> {
+    if args.len() < 2 {
+        return Err("usage: factory report <app> \"<problem>\" [--from <label>]".to_string());
+    }
+    let app = Slug::parse(&args[0])?;
+    let problem = &args[1];
+    let mut from: Option<String> = None;
+    let mut i = 2;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--from" => {
+                i += 1;
+                from = Some(args.get(i).ok_or("--from requires a value")?.clone());
+            }
+            other => return Err(format!("unexpected flag: {other}")),
+        }
+        i += 1;
+    }
+    let slug = engine::start_report(home, &app, problem, from.as_deref(), now())?;
+    println!("{slug}");
+    Ok(0)
 }
 
 fn cmd_stop(home: &Home, args: &[String]) -> Result<i32, String> {

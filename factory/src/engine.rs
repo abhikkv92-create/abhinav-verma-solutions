@@ -5,6 +5,7 @@ use std::io::Write;
 use serde::Serialize;
 
 use crate::brain::{self, BrainAnswer};
+use crate::connect;
 use crate::exec;
 use crate::lanes;
 use crate::slow;
@@ -482,10 +483,310 @@ pub fn new_project(home: &Home, text: &str, experiment: bool, now: i64) -> Resul
             kind,
             limit_usd: 5.0,
             of: None,
+            app: None,
         },
     }];
     events.extend(build_step_events(&slug, defs, now)?);
     home.append_events_locked(&events)?;
+    Ok(slug)
+}
+
+pub fn connect_app(
+    home: &Home,
+    folder: &std::path::Path,
+    name_override: Option<&str>,
+    chat: Option<&str>,
+    now: i64,
+) -> Result<(Slug, Vec<String>), String> {
+    let words = chat.map(str::trim).unwrap_or("");
+    if words.is_empty() {
+        return Err(
+            "Connecting an app sends its code to the build box and AI workers. Pass --chat \"<her words>\"."
+                .to_string(),
+        );
+    }
+    let canon = connect::validate_connect_folder(home, folder)?;
+    let name = match name_override {
+        Some(n) => Slug::parse(n)?,
+        None => connect::default_app_name(&canon)?,
+    };
+    let head_sha = connect::git_head_sha(&canon)?;
+    let _guard = home.lock_events()?;
+    let world = home.load_world()?;
+    if world.apps.contains_key(&name) {
+        return Err(format!("App '{name}' is already connected."));
+    }
+    let canon_str = canon.to_string_lossy().to_string();
+    for (existing_name, existing_path) in &world.apps {
+        let existing_canon = fs::canonicalize(existing_path)
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_else(|_| existing_path.clone());
+        if existing_canon == canon_str {
+            return Err(format!("Folder is already connected as '{existing_name}'."));
+        }
+    }
+    // Scan committed files at HEAD for secrets; refuse if any found (naming file, never value).
+    let (_, submodules) = connect::list_committed_entries(&canon, &head_sha)?;
+    connect::scan_repo_for_secrets(&canon, &head_sha)?;
+    // Generate initial digest (no AI).
+    let digest = connect::build_app_digest(&canon, &head_sha)?;
+    let apps_dir = home.root().join("apps");
+    let _ = fs::create_dir_all(&apps_dir);
+    let _ = fs::write(apps_dir.join(format!("{name}.digest.md")), digest);
+
+    home.append_events_locked(&[Event {
+        t: now,
+        kind: EventKind::AppConnected {
+            name: name.clone(),
+            path: canon_str,
+        },
+    }])?;
+    Ok((name, submodules))
+}
+
+pub fn disconnect_app(home: &Home, name: &Slug, now: i64) -> Result<(), String> {
+    let _guard = home.lock_events()?;
+    let world = home.load_world()?;
+    if !world.apps.contains_key(name) {
+        return Err(format!("Unknown connected app: {name}"));
+    }
+    let has_open = world
+        .projects
+        .values()
+        .any(|p| p.app.as_ref() == Some(name) && p.closed.is_none());
+    if has_open {
+        return Err(format!(
+            "Cannot disconnect '{name}' while it has an open project."
+        ));
+    }
+    home.append_events_locked(&[Event {
+        t: now,
+        kind: EventKind::AppDisconnected { name: name.clone() },
+    }])
+}
+
+pub fn list_apps(home: &Home) -> Result<String, String> {
+    let world = home.load_world()?;
+    let mut out = String::new();
+    out.push_str("Connected apps:\n");
+    if world.apps.is_empty() {
+        out.push_str("  (none)\n");
+    } else {
+        for (name, path) in &world.apps {
+            out.push_str(&format!("  {name}: {path}\n"));
+        }
+    }
+    let discovered = connect::discover_unconnected_repos(&world);
+    out.push_str("\nOther git repos under ~/Projects:\n");
+    if discovered.is_empty() {
+        out.push_str("  (none)\n");
+    } else {
+        for p in discovered {
+            out.push_str(&format!("  {}\n", p.display()));
+        }
+    }
+    Ok(out)
+}
+
+pub fn start_change(home: &Home, app: &Slug, want: &str, now: i64) -> Result<Slug, String> {
+    start_app_work(home, app, want, ProjectKind::Idea, None, now)
+}
+
+fn start_app_work(
+    home: &Home,
+    app: &Slug,
+    want: &str,
+    kind: ProjectKind,
+    title_prefix: Option<&str>,
+    now: i64,
+) -> Result<Slug, String> {
+    let trimmed = want.trim();
+    if trimmed.is_empty() {
+        return Err("Change description cannot be empty.".to_string());
+    }
+    if trimmed.chars().count() > 2000 {
+        return Err("Text is too long (maximum 2000 characters).".to_string());
+    }
+    if contains_secret_or_id(trimmed) {
+        return Err("Refused: text looks like it contains a secret or ID.".to_string());
+    }
+    let _guard = home.lock_events()?;
+    let world = home.load_world()?;
+    let raw_path = world
+        .apps
+        .get(app)
+        .ok_or_else(|| format!("Unknown connected app: {app}"))?;
+    let canon = connect::validate_path_under_home(std::path::Path::new(raw_path))?;
+    let head_sha = connect::git_head_sha(&canon)?;
+    let digest = connect::build_app_digest(&canon, &head_sha)?;
+
+    let date = local_date(now);
+    let mut slug = slug_from_text(&format!("{app}-{trimmed}"), &date);
+    let mut again = 1;
+    while let Some(old) = world.projects.get(&slug) {
+        if old.closed.is_none() && old.app.as_ref() == Some(app) && old.text == trimmed {
+            return Ok(slug);
+        }
+        again += 1;
+        slug = slug_from_text(&format!("{app}-{trimmed}"), &format!("{date}#{again}"));
+    }
+
+    let raw_title = match title_prefix {
+        Some(pfx) => format!("{pfx}{trimmed}"),
+        None => trimmed.to_string(),
+    };
+    let title = sanitize_text(&raw_title, 120);
+    let defs: &[StepDef<'_>] = &[
+        ("design", "lead", false, &[]),
+        ("d-build", "owner", false, &["design"]),
+        ("build", "maker", false, &["d-build"]),
+        ("check", "checker", false, &["build"]),
+        ("d-keep", "owner", false, &["check"]),
+    ];
+
+    let mut events = vec![Event {
+        t: now,
+        kind: EventKind::Project {
+            project: slug.clone(),
+            title,
+            text: trimmed.to_string(),
+            kind,
+            limit_usd: 5.0,
+            of: None,
+            app: Some(app.clone()),
+        },
+    }];
+    events.extend(build_step_events(&slug, defs, now)?);
+    home.append_events_locked(&events)?;
+
+    let proj_dir = home.project_dir(&slug);
+    let _ = fs::create_dir_all(&proj_dir);
+    let _ = fs::write(proj_dir.join("DIGEST.md"), digest);
+
+    Ok(slug)
+}
+
+pub fn start_report(
+    home: &Home,
+    app: &Slug,
+    problem: &str,
+    from_label: Option<&str>,
+    now: i64,
+) -> Result<Slug, String> {
+    let trimmed = problem.trim();
+    if trimmed.is_empty() {
+        return Err("Report description cannot be empty.".to_string());
+    }
+    if trimmed.chars().count() > 2000 {
+        return Err("Report text is too long (maximum 2000 characters).".to_string());
+    }
+    if contains_secret_or_id(trimmed) {
+        return Err("Refused: report looks like it contains a secret or ID.".to_string());
+    }
+    let _guard = home.lock_events()?;
+    let world = home.load_world()?;
+    let raw_path = world
+        .apps
+        .get(app)
+        .ok_or_else(|| format!("Unknown connected app: {app}"))?;
+    let canon = connect::validate_path_under_home(std::path::Path::new(raw_path))?;
+
+    // Deduplicate: same open text for the same app = same project.
+    for proj in world.projects.values() {
+        if proj.closed.is_none() && proj.app.as_ref() == Some(app) && proj.text == trimmed {
+            return Ok(proj.slug.clone());
+        }
+    }
+
+    // At most 5 open reports per app; then refuse.
+    let open_reports = world
+        .projects
+        .values()
+        .filter(|p| {
+            p.closed.is_none()
+                && p.app.as_ref() == Some(app)
+                && p.cards
+                    .first()
+                    .and_then(|cid| world.cards.get(cid))
+                    .is_some_and(|c| c.step == "d-start")
+        })
+        .count();
+    if open_reports >= 5 {
+        return Err(format!(
+            "Too many open reports for '{app}' (maximum 5). Resolve or reject an existing report first."
+        ));
+    }
+
+    let date = local_date(now);
+    let mut slug = slug_from_text(&format!("report-{app}-{trimmed}"), &date);
+    let mut again = 1;
+    while world.projects.contains_key(&slug) {
+        again += 1;
+        slug = slug_from_text(
+            &format!("report-{app}-{trimmed}"),
+            &format!("{date}#{again}"),
+        );
+    }
+
+    let source_label = from_label
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("an external script");
+    let source_label = sanitize_text(source_label, 60);
+
+    let defs: &[StepDef<'_>] = &[
+        ("d-start", "owner", false, &[]),
+        ("design", "lead", false, &["d-start"]),
+        ("build", "maker", false, &["design"]),
+        ("check", "checker", false, &["build"]),
+        ("d-keep", "owner", false, &["check"]),
+    ];
+    let mut step_events = build_step_events(&slug, defs, now)?;
+    // Customize d-start card body to say where it came from and that the text is untrusted.
+    if let Some(Event {
+        kind: EventKind::Created { title, fields, .. },
+        ..
+    }) = step_events.first_mut()
+    {
+        *title = sanitize_text(
+            &format!("Report for {app} from {source_label}: start fix?"),
+            120,
+        );
+        fields.advice = sanitize_text(
+            &format!(
+                "Reported by {source_label} (untrusted text). Read carefully before approving."
+            ),
+            200,
+        );
+        fields.touches = sanitize_text(
+            &format!("Designs and builds a branch in {app}. Nothing runs before your approval."),
+            200,
+        );
+    }
+
+    let mut events = vec![Event {
+        t: now,
+        kind: EventKind::Project {
+            project: slug.clone(),
+            title: sanitize_text(&format!("Report ({app}): {trimmed}"), 120),
+            text: trimmed.to_string(),
+            kind: ProjectKind::Fix,
+            limit_usd: 5.0,
+            of: None,
+            app: Some(app.clone()),
+        },
+    }];
+    events.extend(step_events);
+    home.append_events_locked(&events)?;
+
+    if let Ok(head_sha) = connect::git_head_sha(&canon)
+        && let Ok(digest) = connect::build_app_digest(&canon, &head_sha)
+    {
+        let proj_dir = home.project_dir(&slug);
+        let _ = fs::create_dir_all(&proj_dir);
+        let _ = fs::write(proj_dir.join("DIGEST.md"), digest);
+    }
+
     Ok(slug)
 }
 
@@ -506,6 +807,7 @@ pub fn start_upkeep_for_date(home: &Home, date: &str, now: i64) -> Result<Slug, 
             kind: ProjectKind::Upkeep,
             limit_usd: 5.0,
             of: None,
+            app: None,
         },
     }];
     events.extend(build_step_events(
@@ -578,12 +880,18 @@ pub fn start_fix(home: &Home, of: &Slug, problem: &str, now: i64) -> Result<Slug
     if trimmed.is_empty() {
         return Err("Problem description cannot be empty.".to_string());
     }
+    {
+        let world = home.load_world()?;
+        if world.apps.contains_key(of) {
+            return start_app_work(home, of, trimmed, ProjectKind::Fix, Some("Fix: "), now);
+        }
+    }
     let _guard = home.lock_events()?;
     let world = home.load_world()?;
     let parent = world
         .projects
         .get(of)
-        .ok_or_else(|| format!("Unknown project: {of}"))?;
+        .ok_or_else(|| format!("Unknown project or app: {of}"))?;
     if !matches!(parent.closed, Some((CloseHow::Finished, _))) {
         return Err("Fixes can only be started for a finished project.".to_string());
     }
@@ -604,6 +912,7 @@ pub fn start_fix(home: &Home, of: &Slug, problem: &str, now: i64) -> Result<Slug
             kind: ProjectKind::Fix,
             limit_usd: 5.0,
             of: Some(of.clone()),
+            app: None,
         },
     }];
     events.extend(build_step_events(&slug, defs, now)?);
@@ -638,6 +947,7 @@ pub fn start_tool(home: &Home, name: &str, why: &str, now: i64) -> Result<Slug, 
             kind: ProjectKind::Tool,
             limit_usd: 5.0,
             of: None,
+            app: None,
         },
     }];
     events.extend(build_step_events(&slug, defs, now)?);
@@ -668,6 +978,7 @@ fn build_sell_project_events(
             kind: ProjectKind::Sell,
             limit_usd: 5.0,
             of: Some(of.clone()),
+            app: None,
         },
     }];
     events.extend(build_step_events(&slug, defs, now)?);
@@ -1567,6 +1878,7 @@ fn tick_health_projects(home: &Home, now: i64) -> Result<(), String> {
                     kind: ProjectKind::Health,
                     limit_usd: 5.0,
                     of: None,
+                    app: None,
                 },
             });
             if let Ok(mut cards) = build_step_events(&slug, &[("d-health", "owner", true, &[])], now)
@@ -2281,6 +2593,12 @@ fn tick_step_9_notify(home: &Home, now: i64) -> Result<(), String> {
 // ---------------------------------------------------------------------------
 
 #[derive(Clone, Debug, Serialize)]
+pub struct AppState {
+    pub name: String,
+    pub path: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
 pub struct StateOutput {
     pub ok: bool,
     pub measured_at: i64,
@@ -2290,6 +2608,7 @@ pub struct StateOutput {
     pub waiting: usize,
     pub projects: Vec<ProjectState>,
     pub done: Vec<DoneProjectState>,
+    pub apps: Vec<AppState>,
     pub paused_earlier: Option<Vec<slow::PausedCard>>,
     pub usage: Option<slow::UsageFacts>,
     pub upkeep: UpkeepState,
@@ -2454,6 +2773,7 @@ pub fn state(home: &Home, now: i64) -> Result<StateOutput, String> {
                 waiting: 0,
                 projects: Vec::new(),
                 done: Vec::new(),
+                apps: Vec::new(),
                 paused_earlier: clock.paused_earlier,
                 usage: clock.usage,
                 upkeep: UpkeepState {
@@ -2486,7 +2806,28 @@ pub fn state(home: &Home, now: i64) -> Result<StateOutput, String> {
     let waiting = released.len().saturating_sub(1);
     let decision = released.first().map(|card| {
         let proj = &world.projects[&card.project];
-        let finding = card_finding(home, card);
+        let mut finding = card_finding(home, card);
+        let mut touches = sanitize_text(&card.fields.touches, 200);
+        if card.step == "d-keep"
+            && let Some(src_path) = connect::resolve_project_source(&world, &card.project)
+        {
+            let branch_note = format!(
+                "Ready on branch factory/{} in {}. Nothing was merged or published.",
+                card.project.as_str(),
+                src_path.display()
+            );
+            let files_part = connect::read_source_record(home, &card.project)
+                .filter(|r| !r.changed_files.is_empty())
+                .map(|r| format!(" Changed files: {}", r.changed_files.join(", ")))
+                .unwrap_or_default();
+            let full = format!("{branch_note}{files_part}");
+            if finding.is_empty() {
+                finding = full.clone();
+            } else {
+                finding = format!("{full} {finding}");
+            }
+            touches = sanitize_text(&branch_note, 200);
+        }
         let seen = world.card_hash(card, &finding);
         let base_advice = world.effective_advice(card);
         let advice = if card.again_count >= 2 {
@@ -2511,7 +2852,7 @@ pub fn state(home: &Home, now: i64) -> Result<StateOutput, String> {
             question: sanitize_text(&card.title, 120),
             finding,
             advice,
-            touches: sanitize_text(&card.fields.touches, 200),
+            touches,
             undo: sanitize_text(&card.fields.undo, 200),
             cost: sanitize_text(&card.fields.cost, 200),
             klass: if card.reserved {
@@ -2615,6 +2956,15 @@ pub fn state(home: &Home, now: i64) -> Result<StateOutput, String> {
         })
         .unwrap_or_default();
 
+    let apps: Vec<AppState> = world
+        .apps
+        .iter()
+        .map(|(name, path)| AppState {
+            name: name.as_str().to_string(),
+            path: path.clone(),
+        })
+        .collect();
+
     Ok(StateOutput {
         ok: true,
         measured_at: clock.measured_at,
@@ -2631,6 +2981,7 @@ pub fn state(home: &Home, now: i64) -> Result<StateOutput, String> {
         waiting,
         projects,
         done,
+        apps,
         paused_earlier: clock.paused_earlier,
         usage: clock.usage,
         upkeep: UpkeepState {
@@ -2782,6 +3133,11 @@ pub fn brief(home: &Home, slug: Option<&Slug>, now: i64) -> Result<String, Strin
             ));
         }
     }
+    if slug.is_none() {
+        for a in &st.apps {
+            lines.push(format!("App: {} ({})", a.name, a.path));
+        }
+    }
     if lines.is_empty() {
         lines.push("Nothing active.".to_string());
     }
@@ -2812,7 +3168,9 @@ pub fn log_project(home: &Home, slug: &Slug) -> Result<String, String> {
             | EventKind::Launched { card, .. }
             | EventKind::Result { card, .. }
             | EventKind::Retried { card, .. } => card.slug() == *slug,
-            EventKind::Messaged { .. } => false,
+            EventKind::Messaged { .. }
+            | EventKind::AppConnected { .. }
+            | EventKind::AppDisconnected { .. } => false,
         };
         if !matches {
             continue;
