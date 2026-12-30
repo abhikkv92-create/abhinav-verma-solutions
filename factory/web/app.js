@@ -8,6 +8,7 @@
   var recordErrorEl = document.getElementById("record-error");
   var recordErrorText = document.getElementById("record-error-text");
   var ideaForm = document.getElementById("idea-form");
+  var ideaAppSelect = document.getElementById("idea-app");
   var ideaInput = document.getElementById("idea");
   var quickInput = document.getElementById("quick");
   var startBtn = document.getElementById("start-btn");
@@ -19,6 +20,8 @@
   var upkeepEl = document.getElementById("upkeep");
   var usageEl = document.getElementById("usage");
   var doneEl = document.getElementById("done");
+  var appsSection = document.getElementById("apps-section");
+  var appsEl = document.getElementById("apps");
   var pausedSection = document.getElementById("paused-section");
   var pausedEl = document.getElementById("paused");
 
@@ -47,6 +50,7 @@
     upkeep: null,
     usage: null,
     done: null,
+    apps: null,
     paused: null
   };
 
@@ -843,6 +847,49 @@
     appendRows(doneEl, rows, "Nothing finished yet.");
   }
 
+  function renderApps() {
+    var data = Array.isArray(snapshot.apps) ? snapshot.apps : [];
+    var sig = JSON.stringify(data);
+    if (sig === sectionSigs.apps) {
+      return;
+    }
+    sectionSigs.apps = sig;
+    if (ideaAppSelect) {
+      var prev = ideaAppSelect.value;
+      clear(ideaAppSelect);
+      var defOpt = make("option", "", "Something new");
+      defOpt.value = "";
+      ideaAppSelect.appendChild(defOpt);
+      data.forEach(function (item) {
+        var opt = make("option", "", item.name);
+        opt.value = item.name;
+        ideaAppSelect.appendChild(opt);
+      });
+      ideaAppSelect.value = prev;
+      if (ideaAppSelect.value !== prev) {
+        ideaAppSelect.value = "";
+      }
+    }
+    if (!appsSection || !appsEl) {
+      return;
+    }
+    if (!data.length) {
+      appsSection.hidden = true;
+      clear(appsEl);
+      return;
+    }
+    appsSection.hidden = false;
+    var rows = data.map(function (item) {
+      return {
+        name: item.name,
+        what: item.path,
+        level: "ok",
+        stage: "Connected"
+      };
+    });
+    appendRows(appsEl, rows, "unknown");
+  }
+
   function renderPaused() {
     var data = Array.isArray(snapshot.paused_earlier) ? snapshot.paused_earlier : [];
     var sig = JSON.stringify(data);
@@ -878,6 +925,7 @@
     renderProjects();
     renderUpkeep();
     renderUsage();
+    renderApps();
     renderDone();
     renderPaused();
     updateCountdown();
@@ -1050,6 +1098,7 @@
     postJson("/api/new", {
       text: text,
       experiment: quickInput.checked,
+      app: ideaAppSelect && ideaAppSelect.value ? ideaAppSelect.value : null,
       token: token
     }).then(function (response) {
       var data = response.data || {};

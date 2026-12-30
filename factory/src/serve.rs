@@ -229,8 +229,21 @@ fn handle_new(home: &Home, obj: &serde_json::Map<String, Value>, now: i64) -> Re
         Some(Value::Bool(b)) => *b,
         Some(_) => return json_error(400, "bad", "The experiment flag must be true or false."),
     };
+    let app = match obj.get("app") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) if s.trim().is_empty() => None,
+        Some(Value::String(s)) => match Slug::parse(s.trim()) {
+            Ok(slug) => Some(slug),
+            Err(_) => return json_error(400, "bad", "Unknown connected app."),
+        },
+        Some(_) => return json_error(400, "bad", "The app field must be text."),
+    };
 
-    match engine::new_project(home, text, experiment, now) {
+    let res = match app {
+        Some(app_slug) => engine::start_change(home, &app_slug, text, now),
+        None => engine::new_project(home, text, experiment, now),
+    };
+    match res {
         Ok(slug) => json_reply(200, &json!({"ok": true, "slug": slug.as_str()})),
         Err(e) => json_error(400, "bad", &e),
     }

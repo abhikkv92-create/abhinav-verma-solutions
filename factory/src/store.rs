@@ -526,12 +526,11 @@ fn parse_event_line(line: &str) -> ParsedLine {
     match ty {
         "project" | "created" | "released" | "decided" | "undone" | "applied" | "launched"
         | "result" | "messaged" | "closed" | "cleaning" | "cleaned" | "live" | "sales"
-        | "thinking" | "thought" | "note" | "paused" | "retried" => {
-            match serde_json::from_value::<Event>(val) {
-                Ok(ev) => ParsedLine::Known(Box::new(ev)),
-                Err(_) => ParsedLine::Invalid,
-            }
-        }
+        | "thinking" | "thought" | "note" | "paused" | "retried" | "appconnected"
+        | "appdisconnected" => match serde_json::from_value::<Event>(val) {
+            Ok(ev) => ParsedLine::Known(Box::new(ev)),
+            Err(_) => ParsedLine::Invalid,
+        },
         _ => ParsedLine::UnknownType,
     }
 }
@@ -658,6 +657,8 @@ pub enum EventKind {
         limit_usd: f64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         of: Option<Slug>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        app: Option<Slug>,
     },
     Created {
         card: CardId,
@@ -794,6 +795,13 @@ pub enum EventKind {
         card: CardId,
         via: Via,
     },
+    AppConnected {
+        name: Slug,
+        path: String,
+    },
+    AppDisconnected {
+        name: Slug,
+    },
 }
 
 // ---------------------------------------------------------------------------
@@ -816,6 +824,7 @@ pub struct Project {
     pub text: String,
     pub kind: ProjectKind,
     pub of: Option<Slug>,
+    pub app: Option<Slug>,
     pub limit_usd: f64,
     pub last_moved_at: i64,
     pub closed: Option<(CloseHow, i64)>,
@@ -961,6 +970,7 @@ pub struct World {
     pub thinking: HashMap<String, (Slug, i64)>,
     pub thoughts_done: HashMap<String, bool>,
     pub brain_retried_steps: std::collections::HashSet<CardId>,
+    pub apps: BTreeMap<Slug, String>,
 }
 
 impl World {
@@ -992,6 +1002,7 @@ impl World {
                 kind,
                 limit_usd,
                 of,
+                app,
             } => {
                 self.projects.insert(
                     project.clone(),
@@ -1001,6 +1012,7 @@ impl World {
                         text: text.clone(),
                         kind: *kind,
                         of: of.clone(),
+                        app: app.clone(),
                         limit_usd: *limit_usd,
                         last_moved_at: ev.t,
                         closed: None,
@@ -1371,6 +1383,12 @@ impl World {
                 if let Some(proj) = self.projects.get_mut(&card.slug()) {
                     proj.last_moved_at = ev.t;
                 }
+            }
+            EventKind::AppConnected { name, path } => {
+                self.apps.insert(name.clone(), path.clone());
+            }
+            EventKind::AppDisconnected { name } => {
+                self.apps.remove(name);
             }
         }
     }

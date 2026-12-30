@@ -4,6 +4,8 @@ mod common;
 
 #[path = "../src/brain.rs"]
 mod brain;
+#[path = "../src/connect.rs"]
+mod connect;
 #[path = "../src/engine.rs"]
 mod engine;
 #[path = "../src/exec.rs"]

@@ -18,6 +18,7 @@ This system fills that gap by owning the steps a solo founder usually has nobody
 - Plain decision cards instead of technical detail: the owner always knows what is being asked and why
 - A second opinion before anything is called finished — one AI builds, a different check looks for problems
 - A full record of every decision, so nothing is approved by accident
+- It can also work on an app you already have: the change arrives on its own branch, and your files are not touched (new in 0.2.0: tested, not yet tried on a real app)
 - Routine upkeep happens on a schedule, not only when something breaks
 - Sales and marketing material is drafted for a human to review — it never goes out by itself
 

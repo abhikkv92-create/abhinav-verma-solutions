@@ -570,7 +570,7 @@ fn maker_stop_reasons_spinner_stall_exited_and_prompt() {
 
     // Model 0: animated spinner ("Thinking 1s |", "Thinking 2s /", ...) for 31 polls -> stalled!
     // Model 1: verdict == "exited" -> next model at once!
-    // Model 2: last line is "orca@ct108:~/work$ " -> next model at once -> all out = quota!
+    // Model 2: last line is "orca@builder:~/work$ " -> next model at once -> all out = quota!
     let snippet = format!(
         r#"
 if printf '%s' "$SCRIPT" | grep -q 'terminal read'; then
@@ -585,7 +585,7 @@ if printf '%s' "$SCRIPT" | grep -q 'terminal read'; then
     READ_B64=$(printf '{{"result":{{"terminal":{{"tail":["working"]}}}}}}' | base64 | tr -d '\n')
     LIST_B64=$(printf '{{"result":{{"terminals":[{{"handle":"{HANDLE1}","verdict":"exited"}}]}} إي}}' | sed 's/ إي//' | base64 | tr -d '\n')
   else
-    READ_B64=$(printf '{{"result":{{"terminal":{{"tail":["orca@ct108:~/work$ "]}}}}}}' | base64 | tr -d '\n')
+    READ_B64=$(printf '{{"result":{{"terminal":{{"tail":["orca@builder:~/work$ "]}}}}}}' | base64 | tr -d '\n')
     LIST_B64=$(printf '{{"result":{{"terminals":[{{"handle":"{HANDLE1}","verdict":"running"}}]}} إي}}' | sed 's/ إي//' | base64 | tr -d '\n')
   fi
   emit "SHA:
